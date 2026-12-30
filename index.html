@@ -1,8 +1,6 @@
 <!DOCTYPE html>
 <html lang="ru">
 	<head>
-		<link rel="manifest" href="manifest.json">
-		<meta name="theme-color" content="#007bff">
 		<meta charset="UTF-8">
 			<meta name="viewport" content="width=device-width, initial-scale=1.0">
 				<title>Городские Слухи</title>
@@ -32,6 +30,19 @@
 				</style>
 			</head>
 	<body>
+		<!-- Экран входа/регистрации -->
+		<div id="auth" style="display:none; max-width:400px; margin:40px auto; padding:16px; border:1px solid #ccc; border-radius:8px;">
+			<h2>Вход в Городские Слухи</h2>
+			<input id="auth-email" type="email" placeholder="Email" style="width:100%; margin-bottom:8px; padding:6px;">
+				<input id="auth-password" type="password" placeholder="Пароль" style="width:100%; margin-bottom:8px; padding:6px;">
+					<input id="auth-nickname" type="text" placeholder="Ник (только для регистрации)" style="width:100%; margin-bottom:8px; padding:6px;">
+						<button id="btn-login" style="padding:6px 12px; margin-right:8px;">Войти</button>
+						<button id="btn-register" style="padding:6px 12px;">Зарегистрироваться</button>
+						<div id="auth-error" style="color:red; margin-top:8px;"></div>
+					</div>
+
+		<!-- Игровой контейнер -->
+		<div id="game" style="display:none;">
 		<h1>Городские Слухи</h1>
 
 		<div id="riddle">
@@ -63,6 +74,7 @@
 		<input id="nickname" placeholder="Ваш ник" value="Гость">
 			<input id="content" placeholder="Сообщение...">
 				<button id="send">Отправить</button>
+		</div>
 
 				<script type="module">
 					import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm';
@@ -71,33 +83,256 @@
 					const SUPABASE_ANON_KEY = 'sb_publishable_MVEZPzJWLqwccyqWS5EFNg_RkoOH3Wc'; // ← вставьте ваш sb_publishable_...
 
 					const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+					let currentSession = null;
+					let currentNickname = 'Гость';
 
-					// === ЗАГАДКИ ИЗ БАЗЫ ===
-					const { data: allRiddles, error: riddlesError } = await supabase
-					.from('riddles')
-					.select('*')
-					.eq('active', true)
-					.order('id');
+					const authEl = document.getElementById('auth');
+					const gameEl = document.getElementById('game');
+					const authErrorEl = document.getElementById('auth-error');
 
-					if (riddlesError || !allRiddles || allRiddles.length === 0) {
-					console.error('Не удалось загрузить загадки:', riddlesError);
+					function showAuth() {
+					authEl.style.display = 'block';
+					gameEl.style.display = 'none';
 					}
 
-					const today = new Date().toISOString().slice(0, 10);
-					const dayIndex = Math.floor(new Date(today).getTime() / 86400000) % (allRiddles?.length || 1);
-					const riddle = allRiddles?.[dayIndex];
+					function showGame() {
+					authEl.style.display = 'none';
+					gameEl.style.display = 'block';
+					}
 
-					// Обновляем DOM загадки
-					document.querySelector('#riddle p').textContent = riddle?.text || 'Загадка недоступна';
+					async function loadProfile(userId) {
+					const { data, error } = await supabase
+					.from('profiles')
+					.select('nickname')
+					.eq('id', userId)
+					.single();
+
+					if (error || !data) return null;
+					return data.nickname;
+					}
+
+					async function initAuth() {
+					const { data: { session } } = await supabase.auth.getSession();
+					currentSession = session;
+
+					if (!session) {
+					showAuth();
+					return false;
+					}
+
+					const nick = await loadProfile(session.user.id);
+					currentNickname = nick || 'Гость';
+					document.getElementById('nickname').value = currentNickname;
+					showGame();
+					return true;
+					}
+
+					document.getElementById('btn-login').onclick = async () => {
+					authErrorEl.textContent = '';
+					const email = document.getElementById('auth-email').value.trim();
+					const password = document.getElementById('auth-password').value;
+
+					const { error } = await supabase.auth.signInWithPassword({ email, password });
+					if (error) {
+					authErrorEl.textContent = error.message;
+					return;
+					}
+
+					await initAuth();
+					};
+
+					document.getElementById('btn-register').onclick = async () => {
+					authErrorEl.textContent = '';
+					const email = document.getElementById('auth-email').value.trim();
+					const password = document.getElementById('auth-password').value;
+					const nickname = document.getElementById('auth-nickname').value.trim();
+
+					if (!nickname) {
+					authErrorEl.textContent = 'Введите ник';
+					return;
+					}
+
+					const { data, error } = await supabase.auth.signUp({ email, password });
+					if (error) {
+					authErrorEl.textContent = error.message;
+					return;
+					}
+
+					if (!data.user) {
+					authErrorEl.textContent = 'Проверьте почту для подтверждения регистрации';
+					return;
+					}
+
+					const { error: profileError } = await supabase
+					.from('profiles')
+					.insert({ id: data.user.id, nickname });
+
+					if (profileError) {
+					authErrorEl.textContent = profileError.message;
+					return;
+					}
+
+					await initAuth();
+					};
+
+					// === ЗАГАДКИ ===
+					const riddles = [
+					{
+					text: 'Вчера в порту пропала партия чая. Свидетель видел человека в синей куртке. Кто это был?',
+					suspects: [
+					{ value: 'li', label: 'Торговец Ли' },
+					{ value: 'van', label: 'Капитан Ван' },
+					{ value: 'zhang', label: 'Рабочий Чжан' }
+					],
+					correct: 'li',
+					hints: {
+					port: 'В порту пахнет чаем и солью. Здесь кто-то видел человека в синей куртке.',
+					market: 'На рынке говорят о пропавшей партии. Торговец Ли нервничает.',
+					tavern: 'В таверне капитан Ван пьёт уже третью кружку. Он что-то скрывает.'
+					}
+					},
+					{
+					text: 'На рынке исчезла шкатулка с жемчугом. Свидетель слышал звон колокольчика. Кто это был?',
+					suspects: [
+					{ value: 'li', label: 'Торговец Ли' },
+					{ value: 'van', label: 'Капитан Ван' },
+					{ value: 'zhang', label: 'Рабочий Чжан' }
+					],
+					correct: 'zhang',
+					hints: {
+					port: 'В порту говорят, что ночью кто-то увозил ящики. Рабочий Чжан помогал.',
+					market: 'На рынке шкатулка стояла у прилавка. Торговец Ли клянётся, что не подходил.',
+					tavern: 'Капитан Ван весь вечер был в таверне — это подтверждают трое.'
+					}
+					},
+					{
+					text: 'В таверне отравили вино. Кто-то подсыпал порошок в кружку капитана. Кто это был?',
+					suspects: [
+					{ value: 'li', label: 'Торговец Ли' },
+					{ value: 'van', label: 'Капитан Ван' },
+					{ value: 'zhang', label: 'Рабочий Чжан' }
+					],
+					correct: 'van',
+					hints: {
+					port: 'В порту капитан Ван жаловался на боль в животе ещё до таверны.',
+					market: 'На рынке торговец Ли продавал травы. Он знает толк в порошках.',
+					tavern: 'В таверне капитан Ван сам наливал себе вино. Никто не подходил к кружке.'
+					}
+					},
+					{
+					text: 'Ночью с причала исчезла лодка. На песке остались следы сапог. Кто увёл лодку?',
+					suspects: [
+					{ value: 'li', label: 'Торговец Ли' },
+					{ value: 'van', label: 'Капитан Ван' },
+					{ value: 'zhang', label: 'Рабочий Чжан' }
+					],
+					correct: 'van',
+					hints: {
+					port: 'В порту капитан Ван искал свою лодку ещё до рассвета.',
+					market: 'На рынке торговец Ли весь вечер считал монеты, его видели многие.',
+					tavern: 'В таверне рабочий Чжан спал на столе — его не могли разбудить.'
+					}
+					},
+					{
+					text: 'На складе разбили бочку с маслом. Кто-то оставил отпечаток ладони в масле. Кто это был?',
+					suspects: [
+					{ value: 'li', label: 'Торговец Ли' },
+					{ value: 'van', label: 'Капитан Ван' },
+					{ value: 'zhang', label: 'Рабочий Чжан' }
+					],
+					correct: 'zhang',
+					hints: {
+					port: 'В порту рабочий Чжан жаловался на порезанную руку. Он говорил, что упал.',
+					market: 'На рынке торговец Ли ходил в перчатках — у него всегда чистые руки.',
+					tavern: 'В таверне капитан Ван весь вечер держал кружку и не вставал.'
+					}
+					},
+					{
+					text: 'Из лавки пропал кошель с монетами. Свидетель видел, как кто-то выбежал в переулок. Кто это был?',
+					suspects: [
+					{ value: 'li', label: 'Торговец Ли' },
+					{ value: 'van', label: 'Капитан Ван' },
+					{ value: 'zhang', label: 'Рабочий Чжан' }
+					],
+					correct: 'li',
+					hints: {
+					port: 'В порту торговец Ли внезапно расплатился крупной монетой за ящик чая.',
+					market: 'На рынке лавка торговца Ли стоит прямо у переулка.',
+					tavern: 'В таверне капитан Ван и рабочий Чжан играли в кости и не выходили.'
+					}
+					},
+					{
+					text: 'В порту кто-то перерезал канат. Корабль не смог выйти в море. Кто это сделал?',
+					suspects: [
+					{ value: 'li', label: 'Торговец Ли' },
+					{ value: 'van', label: 'Капитан Ван' },
+					{ value: 'zhang', label: 'Рабочий Чжан' }
+					],
+					correct: 'van',
+					hints: {
+					port: 'В порту капитан Ван был недоволен задержкой рейса — он терял деньги.',
+					market: 'На рынке торговец Ли ждал этот корабль с товаром.',
+					tavern: 'В таверне рабочий Чжан жаловался, что ему не заплатили за работу.'
+					}
+					},
+					{
+					text: 'На рынке кто-то подменил мешок с рисом на песок. Кто это был?',
+					suspects: [
+					{ value: 'li', label: 'Торговец Ли' },
+					{ value: 'van', label: 'Капитан Ван' },
+					{ value: 'zhang', label: 'Рабочий Чжан' }
+					],
+					correct: 'zhang',
+					hints: {
+					port: 'В порту рабочий Чжан таскал мешки ночью — никто не знает, какие именно.',
+					market: 'На рынке торговец Ли сам покупал рис — ему невыгодно его портить.',
+					tavern: 'В таверне капитан Ван не бывал на рынке уже неделю.'
+					}
+					},
+					{
+					text: 'В таверне пропал кувшин с вином. Кто-то унёс его через заднюю дверь. Кто это был?',
+					suspects: [
+					{ value: 'li', label: 'Торговец Ли' },
+					{ value: 'van', label: 'Капитан Ван' },
+					{ value: 'zhang', label: 'Рабочий Чжан' }
+					],
+					correct: 'zhang',
+					hints: {
+					port: 'В порту рабочий Чжан хвастался, что вечером у него будет вино.',
+					market: 'На рынке торговец Ли говорил, что вино в таверне слишком дорогое.',
+					tavern: 'В таверне капитан Ван уже спал, положив голову на стол.'
+					}
+					},
+					{
+					text: 'На причале нашли разбитый фонарь. Кто-то уронил его, убегая. Кто это был?',
+					suspects: [
+					{ value: 'li', label: 'Торговец Ли' },
+					{ value: 'van', label: 'Капитан Ван' },
+					{ value: 'zhang', label: 'Рабочий Чжан' }
+					],
+					correct: 'li',
+					hints: {
+					port: 'В порту торговец Ли поздно возвращался домой — его видели с фонарём.',
+					market: 'На рынке торговец Ли уверял, что фонарь у него сломался ещё днём.',
+					tavern: 'В таверне капитан Ван и рабочий Чжан ушли вместе, у них был один фонарь.'
+					}
+					}
+					];
+
+					const today = new Date().toISOString().slice(0, 10);
+					const dayIndex = Math.floor(new Date(today).getTime() / 86400000) % riddles.length;
+					const riddle = riddles[dayIndex];
+
+					// === DOM ЗАГАДКИ ===
+					document.querySelector('#riddle p').textContent = riddle.text;
 					const suspectSelect = document.getElementById('suspect');
 					suspectSelect.innerHTML = '';
-					(riddle?.suspects || []).forEach(s => {
+					riddle.suspects.forEach(s => {
 					const opt = document.createElement('option');
 					opt.value = s.value;
 					opt.textContent = s.label;
 					suspectSelect.appendChild(opt);
 					});
-					
 					// === ОЧКИ И СТАВКА ===
 					let points = Number(localStorage.getItem('points') || 0);
 					document.getElementById('points').textContent = 'Очки: ' + points;
@@ -138,24 +373,6 @@
 					}
 					}
 
-					async function loadLeaderboard() {
-					const { data, error } = await supabase
-					.from('scores')
-					.select('nickname, points')
-					.order('points', { ascending: false })
-					.limit(10);
-
-					if (error) return;
-
-					const list = document.getElementById('scores-list');
-					list.innerHTML = '';
-					data.forEach(row => {
-					const li = document.createElement('li');
-					li.textContent = `${row.nickname} — ${row.points} очков`;
-					list.appendChild(li);
-					});
-					}
-
 					document.getElementById('bet').onclick = async () => {
 					const answer = suspectSelect.value;
 					if (localStorage.getItem(betKey)) return;
@@ -177,8 +394,7 @@
 					document.getElementById('bet').disabled = true;
 					document.getElementById('bet').textContent = 'Ставка сделана';
 
-					const nickname = document.getElementById('nickname').value || 'Гость';
-					await sendScore(nickname, points);
+					await sendScore(currentNickname, points);
 					await loadLeaderboard();
 					};
 
@@ -237,20 +453,22 @@
 					});
 
 					document.getElementById('send').onclick = async () => {
-					const nickname = document.getElementById('nickname').value || 'Гость';
 					const content = document.getElementById('content').value.trim();
 					if (!content) return;
 					document.getElementById('content').value = '';
-					const { error } = await supabase.from('messages').insert({ room: currentRoom, nickname, content });
+					const { error } = await supabase.from('messages').insert({
+					room: currentRoom,
+					nickname: currentNickname,
+					content
+					});
 					if (error) console.error('Ошибка:', error);
 					};
 
+					const loggedIn = await initAuth();
+					if (loggedIn) {
 					loadLeaderboard();
 					loadRoom('port');
-
-					if ('serviceWorker' in navigator) {
-					navigator.serviceWorker.register('/sw.js');
 					}
-				</script>
+				</script>		
 			</body>
 </html>
