@@ -1,11 +1,13 @@
 self.addEventListener('install', (e) => {
-  e.waitUntil(
-    caches.open('city-rumors-v2').then((cache) => cache.addAll(['/', '/index.html']))
-  );
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (e) => {
+  e.waitUntil(self.clients.claim());
 });
 
 self.addEventListener('fetch', (e) => {
   e.respondWith(
-    caches.match(e.request).then((response) => response || fetch(e.request))
+    fetch(e.request).catch(() => caches.match(e.request))
   );
 });
