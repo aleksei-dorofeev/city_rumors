@@ -1,6 +1,6 @@
 self.addEventListener('install', (e) => {
   e.waitUntil(
-    caches.open('city-rumors-v1').then((cache) => cache.addAll(['/', '/index.html']))
+    caches.open('city-rumors-v2').then((cache) => cache.addAll(['/', '/index.html']))
   );
 });
 
